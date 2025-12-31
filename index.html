@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Game Feed</title>
+  <style>
+    html, body { height: 100%; margin: 0; background: #000; }
+
+    /* Scroll container (the feed) */
+    #feed{
+      height: 100vh;
+      overflow-y: auto;
+      scroll-snap-type: y mandatory;     /* TikTok-style snapping */ /* [web:5] */
+      overscroll-behavior: contain;      /* reduce scroll chaining */ /* [web:61] */
+      -webkit-overflow-scrolling: touch;
+      background: #000;
+    }
+
+    /* Each full-screen “post” */
+    .card{
+      height: 100vh;
+      scroll-snap-align: start;          /* [web:5] */
+      scroll-snap-stop: always;
+      position: relative;
+      background: #000;
+      overflow: hidden;
+    }
+
+    /* The game itself */
+    .frame{
+      width: 100%;
+      height: 100%;
+      border: 0;
+      display: block;
+      background: #000;
+    }
+
+    /* Optional overlay label */
+    .label{
+      position: absolute;
+      left: 56px; /* leave room for the swipe zone */
+      top: 12px;
+      padding: 6px 10px;
+      border-radius: 10px;
+      background: rgba(0,0,0,.55);
+      color: #fff;
+      font: 14px system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif;
+      z-index: 4;
+      pointer-events: none;
+      user-select: none;
+    }
+
+    /* Left “control strip” that always scrolls the feed */
+    .swipeZone{
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 44px;     /* adjust: 32–72px usually feels right */
+      height: 100%;
+      z-index: 5;
+
+      /* invisible but still receives input */
+      background: rgba(0,0,0,0);
+
+      /* let vertical swipes be handled as scrolling */
+      touch-action: pan-y;
+    }
+
+    /* Off-screen cards can be made non-interactive (optional) */
+    .card.inactive iframe { pointer-events: none; }
+
+    /* Small hint strip (optional visual aid; remove if you want invisible) */
+    .swipeHint{
+      position:absolute;
+      left: 0;
+      top: 0;
+      width: 44px;
+      height: 100%;
+      z-index: 3;
+      background: linear-gradient(to right, rgba(255,255,255,0.06), rgba(255,255,255,0));
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+  <div id="feed"></div>
+
+  <script>
+    const GAMES = [
+      { title: "sunset",     url: "https://denkenfeld.github.io/sunset/" },
+      { title: "geproten24", url: "https://denkenfeld.github.io/geproten24/" },
+      { title: "caroti",     url: "https://denkenfeld.github.io/caroti/" },
+      { title: "geprofoto1", url: "https://denkenfeld.github.io/geprofoto1/" }
+    ];
+
+    const feed = document.querySelector("#feed");
+
+    // Build cards
+    for (const g of GAMES) {
+      const card = document.createElement("section");
+      card.className = "card inactive";
+      card.dataset.url = g.url;
+
+      const swipeZone = document.createElement("div");
+      swipeZone.className = "swipeZone";
+      swipeZone.setAttribute("aria-hidden", "true");
+
+      const swipeHint = document.createElement("div");
+      swipeHint.className = "swipeHint";
+      swipeHint.setAttribute("aria-hidden", "true");
+
+      const label = document.createElement("div");
+      label.className = "label";
+      label.textContent = g.title;
+
+      const iframe = document.createElement("iframe");
+      iframe.className = "frame";
+      iframe.loading = "lazy";
+      iframe.allow = "autoplay; fullscreen; gamepad; clipboard-read; clipboard-write";
+      iframe.referrerPolicy = "no-referrer-when-downgrade";
+
+      // IMPORTANT: don't set src yet for all of them; we'll load near/when viewed
+      card.append(swipeHint, swipeZone, label, iframe);
+      feed.appendChild(card);
+    }
+
+    const cards = [...document.querySelectorAll(".card")];
+
+    function mount(card){
+      const iframe = card.querySelector("iframe");
+      if (!iframe.src) iframe.src = card.dataset.url; // load once (prevents black on return)
+    }
+
+    function setActive(card, active){
+      card.classList.toggle("inactive", !active);
+    }
+
+    // Mark active card based on visibility within feed. [web:12]
+    const io = new IntersectionObserver((entries) => {
+      for (const e of entries) {
+        if (e.isIntersecting) {
+          mount(e.target);
+          setActive(e.target, true);
+
+          // Optional: preload next card so it feels instant
+          const i = cards.indexOf(e.target);
+          if (cards[i + 1]) mount(cards[i + 1]);
+          if (cards[i - 1]) mount(cards[i - 1]);
+        } else {
+          setActive(e.target, false);
+        }
+      }
+    }, { root: feed, threshold: 0.65 });
+
+    cards.forEach(c => io.observe(c));
+
+    // Ensure the first game loads immediately
+    mount(cards[0]);
+    setActive(cards[0], true);
+
+    // Make the left swipeZone always scroll the FEED (wheel + touch)
+    // Wheel: when cursor is over the zone, scroll feed instead of iframe/page.
+    document.addEventListener("wheel", (e) => {
+      const zone = e.target.closest(".swipeZone");
+      if (!zone) return;
+
+      feed.scrollBy({ top: e.deltaY, behavior: "auto" });
+      e.preventDefault();
+    }, { passive: false });
+
+    // Touch: if user drags on the zone, translate that drag into feed scrolling.
+    // This avoids the iframe trapping the gesture.
+    let touchActive = false;
+    let lastY = 0;
+
+    feed.addEventListener("touchstart", (e) => {
+      const zone = e.target.closest(".swipeZone");
+      if (!zone) return;
+      touchActive = true;
+      lastY = e.touches[0].clientY;
+    }, { passive: true });
+
+    feed.addEventListener("touchmove", (e) => {
+      if (!touchActive) return;
+      const y = e.touches[0].clientY;
+      const dy = lastY - y;
+      lastY = y;
+
+      feed.scrollTop += dy;
+      e.preventDefault();
+    }, { passive: false });
+
+    feed.addEventListener("touchend", () => { touchActive = false; }, { passive: true });
+    feed.addEventListener("touchcancel", () => { touchActive = false; }, { passive: true });
+  </script>
+</body>
+</html>
